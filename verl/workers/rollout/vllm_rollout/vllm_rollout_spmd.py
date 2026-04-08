@@ -47,6 +47,12 @@ from verl.third_party.vllm import vllm_version
 from verl.utils.debug import GPUMemoryLogger
 from verl.utils.torch_functional import get_response_mask, pad_2d_list_to_length
 from verl.workers.rollout.base import BaseRollout
+from verl.workers.rollout.vllm_rollout.pre_reshaping_logits_processor import (
+    PreReshapingLogitsProcessor,
+    create_pre_reshaping_processor,
+    set_global_pre_reshaping_processor,
+    patch_vllm_v1_sampler,
+)
 
 logger = logging.getLogger(__file__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
@@ -188,6 +194,15 @@ class vLLMRollout(BaseRollout):
         for k in config.keys():
             if hasattr(SamplingParams(), str(k)):
                 kwargs[k] = config.get(k)
+
+        # Create pre-reshaping logits processor if configured
+        self.pre_reshaping_processor = create_pre_reshaping_processor(config)
+        if self.pre_reshaping_processor is not None:
+            # For vLLM V1, use monkey-patching instead of SamplingParams.logits_processors
+            # because V1 does not support per-request user-provided logits processors
+            set_global_pre_reshaping_processor(self.pre_reshaping_processor)
+            patch_vllm_v1_sampler()
+            print(f"Pre-reshaping enabled (via vLLM V1 patch): {self.pre_reshaping_processor}")
 
         print(f"kwargs: {kwargs}")
         self.sampling_params = SamplingParams(**kwargs)
